@@ -9,11 +9,12 @@ function makeTransaction(overrides: Partial<Transacao> = {}): Transacao {
     id: 1,
     pedido_id: 'ORD-001',
     usuario_id: 1,
-    gateway: 'PAGSMILE',
-    gateway_transaction_id: 'PS_TX_100',
-    valor: 5000,
+    gateway: 'JUNTOS_SE_FAZ',
+    gateway_transaction_id: 'payments_demo_100',
+    valor: 50,
     metodo_pagamento: 'PIX',
     status: 'PENDING',
+    pix_code: 'SIMULATED_PIX_NOT_PAYABLE_payments_demo_100',
     dados_resposta: null,
     criado_em: new Date('2026-01-01T00:00:00.000Z'),
     atualizado_em: new Date('2026-01-01T00:00:00.000Z'),
@@ -33,18 +34,18 @@ function createMockRepo(): IPaymentRepository {
 }
 
 describe('WebhookService', () => {
-  it('should update PENDING transaction atomically on valid PAID notification', async () => {
+  it('should update PENDING transaction atomically on valid APPROVED notification', async () => {
     const repo = createMockRepo();
     vi.mocked(repo.findByGatewayId).mockResolvedValue(makeTransaction());
     vi.mocked(repo.updateStatusIfCurrent).mockResolvedValue({
       updated: true,
-      transaction: makeTransaction({ status: 'PAID' }),
+      transaction: makeTransaction({ status: 'APPROVED' }),
     });
 
     const service = new WebhookService(repo);
     const result = await service.processPaymentNotification({
-      gateway_transaction_id: 'PS_TX_100',
-      status: 'PAID',
+      gateway_transaction_id: 'payments_demo_100',
+      status: 'APPROVED',
       event_id: 'evt-1',
     });
 
@@ -53,7 +54,7 @@ describe('WebhookService', () => {
       received: true,
       idempotent: false,
       transactionId: 1,
-      status: 'PAID',
+      status: 'APPROVED',
     });
   });
 
@@ -61,15 +62,15 @@ describe('WebhookService', () => {
     const repo = createMockRepo();
     vi.mocked(repo.findByGatewayId).mockResolvedValue(
       makeTransaction({
-        status: 'PAID',
+        status: 'APPROVED',
         dados_resposta: { processed_webhook_events: ['evt-1'] },
       }),
     );
 
     const service = new WebhookService(repo);
     const result = await service.processPaymentNotification({
-      gateway_transaction_id: 'PS_TX_100',
-      status: 'PAID',
+      gateway_transaction_id: 'payments_demo_100',
+      status: 'APPROVED',
       event_id: 'evt-1',
     });
 
@@ -78,7 +79,7 @@ describe('WebhookService', () => {
       received: true,
       idempotent: true,
       transactionId: 1,
-      status: 'PAID',
+      status: 'APPROVED',
     });
   });
 
@@ -91,7 +92,7 @@ describe('WebhookService', () => {
     await expect(
       service.processPaymentNotification({
         gateway_transaction_id: 'UNKNOWN_TX',
-        status: 'PAID',
+        status: 'APPROVED',
       }),
     ).rejects.toBeInstanceOf(NotFoundError);
   });
