@@ -1,6 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type {
   CreatePaymentInput,
+  GetPaymentQuery,
   ListPaymentsQuery,
   PaymentIdParam,
 } from '../schemas/payment.schema.js';
@@ -21,7 +22,10 @@ export class PaymentController {
   };
 
   getById = async (
-    request: FastifyRequest<{ Params: PaymentIdParam }>,
+    request: FastifyRequest<{
+      Params: PaymentIdParam;
+      Querystring: GetPaymentQuery;
+    }>,
     reply: FastifyReply,
   ): Promise<void> => {
     const transaction = await this.paymentService.getPaymentById(
@@ -30,6 +34,7 @@ export class PaymentController {
         id: request.user.sub,
         role: request.user.role,
       },
+      request.query.refresh,
     );
     await reply.status(200).send(transaction);
   };
