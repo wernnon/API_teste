@@ -1,4 +1,3 @@
-import 'dotenv/config';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import cors from '@fastify/cors';
@@ -15,6 +14,7 @@ import {
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { env } from './config/env.js';
 import { paymentRoutes } from './routes/payment.routes.js';
 import { userRoutes } from './routes/user.routes.js';
 import { webhookRoutes } from './routes/webhook.routes.js';
@@ -46,10 +46,7 @@ export interface BuildAppOptions {
 export async function buildApp(
   options: BuildAppOptions = {},
 ): Promise<FastifyInstance> {
-  const jwtSecret = options.jwtSecret ?? process.env.JWT_SECRET;
-  if (!jwtSecret) {
-    throw new Error('JWT_SECRET environment variable is required');
-  }
+  const jwtSecret = options.jwtSecret ?? env.JWT_SECRET;
 
   const app = Fastify({
     logger: process.env.NODE_ENV !== 'test',
@@ -75,7 +72,7 @@ export async function buildApp(
       info: {
         title: 'API de Pagamentos',
         description:
-          'API RESTful em camadas com Fastify, TypeScript, Zod, Prisma ORM, JWT, Pagsmile Sandbox e Webhooks idempotentes.',
+          'API RESTful em camadas com Fastify, TypeScript, Zod, Prisma ORM, JWT, Juntos Se Faz (Staging) e Webhooks idempotentes.',
         version: '1.0.0',
       },
       tags: [
