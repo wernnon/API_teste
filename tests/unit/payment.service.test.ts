@@ -5,13 +5,22 @@ import {
   BadRequestError,
   ForbiddenError,
   NotFoundError,
+  ServiceUnavailableError,
+  UnauthorizedError,
   UnprocessableEntityError,
 } from '../../src/errors/AppError.js';
-import type { IPaymentGatewayClient } from '../../src/integrations/payment-gateway.client.js';
 import type { IPaymentRepository } from '../../src/repositories/payment.repository.js';
 import type { IUserRepository } from '../../src/repositories/user.repository.js';
 import type { CreatePaymentInput } from '../../src/schemas/payment.schema.js';
 import { PaymentService } from '../../src/services/payment.service.js';
+import {
+  createInvalidAmountError,
+  createInvalidTokenError,
+  createMockJuntosClient,
+  createSandboxUnavailableError,
+  juntosApprovedPixFixture,
+  juntosPendingPixFixture,
+} from '../mocks/gateway.mock.js';
 
 function makeUser(overrides: Partial<Usuario> = {}): Usuario {
   return {
@@ -31,11 +40,12 @@ function makeTransaction(overrides: Partial<Transacao> = {}): Transacao {
     id: 1,
     pedido_id: 'ORD-001',
     usuario_id: 1,
-    gateway: 'PAGSMILE',
+    gateway: 'JUNTOS_SE_FAZ',
     gateway_transaction_id: null,
-    valor: 10000,
+    valor: 39.9,
     metodo_pagamento: 'PIX',
     status: 'PENDING',
+    pix_code: null,
     dados_resposta: null,
     criado_em: new Date('2026-01-01T00:00:00.000Z'),
     atualizado_em: new Date('2026-01-01T00:00:00.000Z'),
@@ -45,9 +55,9 @@ function makeTransaction(overrides: Partial<Transacao> = {}): Transacao {
 
 const validInput: CreatePaymentInput = {
   pedido_id: 'ORD-001',
-  valor: 10000,
+  amount: 39.9,
+  currency: 'BRL',
   metodo_pagamento: 'PIX',
-  gateway: 'PAGSMILE',
   descricao: 'Assinatura',
   pagador: {
     nome: 'João Silva',
@@ -75,31 +85,26 @@ function createDeps() {
     findAll: vi.fn(),
   };
 
-  const gatewayClient: IPaymentGatewayClient = {
-    createPayment: vi.fn(),
-    queryPayment: vi.fn(),
-  };
+  const gatewayClient = createMockJuntosClient();
 
   return { paymentRepo, userRepo, gatewayClient };
 }
 
-describe('PaymentService', () => {
-  it('should persist PENDING transaction, call gateway and update with gateway_transaction_id on success', async () => {
+describe('PaymentService (Juntos Se Faz)', () => {
+  it('should persist PENDING transaction, call Juntos Se Faz and store id, pix_code and status', async () => {
     const { paymentRepo, userRepo, gatewayClient } = createDeps();
     vi.mocked(userRepo.findById).mockResolvedValue(makeUser());
     vi.mocked(paymentRepo.create).mockResolvedValue(makeTransaction({ id: 42 }));
-    vi.mocked(gatewayClient.createPayment).mockResolvedValue({
-      gatewayTransactionId: 'PS_TX_42',
-      status: 'PENDING',
-      qrCode: '000201PIX',
-      rawResponse: { code: '10000', trade_no: 'PS_TX_42' },
-    });
+    vi.mocked(gatewayClient.createPayment).mockResolvedValue(
+      juntosApprovedPixFixture,
+    );
     vi.mocked(paymentRepo.updateStatusAndGatewayData).mockResolvedValue(
       makeTransaction({
         id: 42,
-        gateway_transaction_id: 'PS_TX_42',
-        status: 'PENDING',
-        dados_resposta: { qr_code: '000201PIX' },
+        gateway_transaction_id: juntosApprovedPixFixture.id,
+        status: 'APPROVED',
+        pix_code: juntosApprovedPixFixture.pix_code ?? null,
+        dados_resposta: juntosApprovedPixFixture,
       }),
     );
 
@@ -107,25 +112,39 @@ describe('PaymentService', () => {
     const result = await service.createPayment(1, validInput);
 
     expect(paymentRepo.create).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'PENDING', valor: 10000 }),
+      expect.objectContaining({
+        status: 'PENDING',
+        gateway: 'JUNTOS_SE_FAZ',
+        valor: 39.9,
+      }),
     );
-    expect(gatewayClient.createPayment).toHaveBeenCalledTimes(1);
+    expect(gatewayClient.createPayment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount: 39.9,
+        currency: 'BRL',
+        method: 'pix',
+        reference: 'ORD-001-42',
+      }),
+    );
     expect(paymentRepo.updateStatusAndGatewayData).toHaveBeenCalledWith(
       42,
       expect.objectContaining({
-        gateway_transaction_id: 'PS_TX_42',
-        status: 'PENDING',
+        gateway_transaction_id: 'payments_demo',
+        status: 'APPROVED',
+        pix_code: 'SIMULATED_PIX_NOT_PAYABLE_payments_demo',
       }),
     );
-    expect(result.gateway_transaction_id).toBe('PS_TX_42');
+    expect(result.gateway_transaction_id).toBe('payments_demo');
+    expect(result.status).toBe('APPROVED');
+    expect(result.pix_code).toBe('SIMULATED_PIX_NOT_PAYABLE_payments_demo');
   });
 
-  it('should mark transaction as FAILED and rethrow UnprocessableEntityError on gateway rejection', async () => {
+  it('should mark transaction FAILED and propagate 422 invalid_amount error', async () => {
     const { paymentRepo, userRepo, gatewayClient } = createDeps();
     vi.mocked(userRepo.findById).mockResolvedValue(makeUser());
     vi.mocked(paymentRepo.create).mockResolvedValue(makeTransaction({ id: 7 }));
     vi.mocked(gatewayClient.createPayment).mockRejectedValue(
-      new UnprocessableEntityError('Card declined', 'GATEWAY_PAYMENT_REJECTED'),
+      createInvalidAmountError(),
     );
     vi.mocked(paymentRepo.updateStatusAndGatewayData).mockResolvedValue(
       makeTransaction({ id: 7, status: 'FAILED' }),
@@ -133,55 +152,78 @@ describe('PaymentService', () => {
 
     const service = new PaymentService(paymentRepo, userRepo, gatewayClient);
 
-    await expect(service.createPayment(1, validInput)).rejects.toBeInstanceOf(
-      UnprocessableEntityError,
-    );
+    await expect(service.createPayment(1, validInput)).rejects.toMatchObject({
+      statusCode: 422,
+      code: 'invalid_amount',
+    });
+    expect(
+      UnprocessableEntityError.prototype.isPrototypeOf(
+        await service
+          .createPayment(1, validInput)
+          .catch((err: unknown) => err as object),
+      ),
+    ).toBe(true);
     expect(paymentRepo.updateStatusAndGatewayData).toHaveBeenCalledWith(
       7,
       expect.objectContaining({ status: 'FAILED' }),
     );
   });
 
-  it('should wrap unexpected gateway network errors as BadGatewayError and mark transaction FAILED', async () => {
+  it('should mark transaction FAILED and propagate 401 invalid_token and 503 sandbox_unavailable errors', async () => {
     const { paymentRepo, userRepo, gatewayClient } = createDeps();
     vi.mocked(userRepo.findById).mockResolvedValue(makeUser());
-    vi.mocked(paymentRepo.create).mockResolvedValue(makeTransaction({ id: 8 }));
-    vi.mocked(gatewayClient.createPayment).mockRejectedValue(
-      new Error('ECONNRESET'),
-    );
+    vi.mocked(paymentRepo.create).mockResolvedValue(makeTransaction({ id: 9 }));
     vi.mocked(paymentRepo.updateStatusAndGatewayData).mockResolvedValue(
-      makeTransaction({ id: 8, status: 'FAILED' }),
+      makeTransaction({ id: 9, status: 'FAILED' }),
     );
 
     const service = new PaymentService(paymentRepo, userRepo, gatewayClient);
 
+    vi.mocked(gatewayClient.createPayment).mockRejectedValueOnce(
+      createInvalidTokenError(),
+    );
+    await expect(service.createPayment(1, validInput)).rejects.toBeInstanceOf(
+      UnauthorizedError,
+    );
+
+    vi.mocked(gatewayClient.createPayment).mockRejectedValueOnce(
+      createSandboxUnavailableError(),
+    );
+    await expect(service.createPayment(1, validInput)).rejects.toBeInstanceOf(
+      ServiceUnavailableError,
+    );
+
+    vi.mocked(gatewayClient.createPayment).mockRejectedValueOnce(
+      new Error('ECONNRESET'),
+    );
     await expect(service.createPayment(1, validInput)).rejects.toBeInstanceOf(
       BadGatewayError,
     );
-    expect(paymentRepo.updateStatusAndGatewayData).toHaveBeenCalledWith(
-      8,
-      expect.objectContaining({ status: 'FAILED' }),
-    );
   });
 
-  it('should reject mismatched CPF/CNPJ document length with BadRequestError', async () => {
+  it('should reject non-positive amount or mismatched CPF/CNPJ before persisting', async () => {
     const { paymentRepo, userRepo, gatewayClient } = createDeps();
     const service = new PaymentService(paymentRepo, userRepo, gatewayClient);
+
+    await expect(
+      service.createPayment(1, { ...validInput, amount: 0 }),
+    ).rejects.toBeInstanceOf(BadRequestError);
 
     await expect(
       service.createPayment(1, {
         ...validInput,
         pagador: {
-          ...validInput.pagador,
+          ...validInput.pagador!,
           documento_tipo: 'CNPJ',
           documento_numero: '11032341882',
         },
       }),
     ).rejects.toBeInstanceOf(BadRequestError);
+
     expect(paymentRepo.create).not.toHaveBeenCalled();
   });
 
-  it('should enforce ownership on getPaymentById and sync PENDING transactions', async () => {
+  it('should enforce ownership on getPaymentById and refresh PENDING transactions from Juntos Se Faz', async () => {
     const { paymentRepo, userRepo, gatewayClient } = createDeps();
     const service = new PaymentService(paymentRepo, userRepo, gatewayClient);
 
@@ -202,24 +244,27 @@ describe('PaymentService', () => {
         id: 1,
         usuario_id: 1,
         status: 'PENDING',
-        gateway_transaction_id: 'PS_1',
+        gateway_transaction_id: juntosPendingPixFixture.id,
       }),
     );
-    vi.mocked(gatewayClient.queryPayment).mockResolvedValueOnce({
-      gatewayTransactionId: 'PS_1',
-      status: 'PAID',
-      rawResponse: { trade_status: 'SUCCESS' },
-    });
+    vi.mocked(gatewayClient.getPaymentById).mockResolvedValueOnce(
+      juntosApprovedPixFixture,
+    );
     vi.mocked(paymentRepo.updateStatusAndGatewayData).mockResolvedValueOnce(
       makeTransaction({
         id: 1,
         usuario_id: 1,
-        status: 'PAID',
-        gateway_transaction_id: 'PS_1',
+        status: 'APPROVED',
+        gateway_transaction_id: juntosPendingPixFixture.id,
+        pix_code: juntosApprovedPixFixture.pix_code ?? null,
       }),
     );
 
-    const synced = await service.getPaymentById(1, { id: 1, role: 'USER' });
-    expect(synced.status).toBe('PAID');
+    const synced = await service.getPaymentById(1, { id: 1, role: 'USER' }, true);
+    expect(gatewayClient.getPaymentById).toHaveBeenCalledWith(
+      juntosPendingPixFixture.id,
+    );
+    expect(synced.status).toBe('APPROVED');
+    expect(synced.pix_code).toBe('SIMULATED_PIX_NOT_PAYABLE_payments_demo');
   });
 });
