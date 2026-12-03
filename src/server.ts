@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import cors from '@fastify/cors';
+import jwt from '@fastify/jwt';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   serializerCompiler,
@@ -9,6 +10,8 @@ import {
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { userRoutes } from './routes/user.routes.js';
+import type { UserService } from './services/user.service.js';
 import { errorHandler, notFoundHandler } from './utils/error-handler.js';
 
 const healthQuerySchema = z.object({
@@ -23,7 +26,19 @@ const healthResponseSchema = z.object({
   timestamp: z.string(),
 });
 
-export async function buildApp(): Promise<FastifyInstance> {
+export interface BuildAppOptions {
+  jwtSecret?: string;
+  userService?: UserService;
+}
+
+export async function buildApp(
+  options: BuildAppOptions = {},
+): Promise<FastifyInstance> {
+  const jwtSecret = options.jwtSecret ?? process.env.JWT_SECRET;
+  if (!jwtSecret) {
+    throw new Error('JWT_SECRET environment variable is required');
+  }
+
   const app = Fastify({
     logger: process.env.NODE_ENV !== 'test',
   }).withTypeProvider<ZodTypeProvider>();
@@ -33,6 +48,13 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   await app.register(cors, {
     origin: true,
+  });
+
+  await app.register(jwt, {
+    secret: jwtSecret,
+    sign: {
+      expiresIn: process.env.JWT_EXPIRES_IN ?? '1d',
+    },
   });
 
   app.setErrorHandler(errorHandler);
@@ -62,6 +84,8 @@ export async function buildApp(): Promise<FastifyInstance> {
       };
     },
   );
+
+  await app.register(userRoutes, { userService: options.userService });
 
   return app;
 }

@@ -9,3 +9,5 @@ pnpm-debug.log*
 logs/
 coverage/
 .DS_Store
+
+/src/generated/prisma
