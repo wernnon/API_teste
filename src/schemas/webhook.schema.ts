@@ -2,7 +2,8 @@ import { TransactionStatus } from '@prisma/client';
 import { z } from 'zod';
 
 export const webhookStatusSchema = z.enum([
-  TransactionStatus.PAID,
+  TransactionStatus.APPROVED,
+  TransactionStatus.DECLINED,
   TransactionStatus.FAILED,
   TransactionStatus.REFUNDED,
 ]);
@@ -20,9 +21,9 @@ export const paymentWebhookBodySchema = z
   })
   .meta({
     example: {
-      gateway_transaction_id: 'PS_SANDBOX_1796312019014373',
-      status: 'PAID',
-      event_id: 'evt-pagsmile-001',
+      gateway_transaction_id: 'payments_0123456789abcdef',
+      status: 'APPROVED',
+      event_id: 'evt-juntosefaz-001',
       paid_at: '2026-12-03T15:30:00.000Z',
     },
   });
@@ -39,7 +40,7 @@ export const paymentWebhookResponseSchema = z
       received: true,
       idempotent: false,
       transactionId: 1,
-      status: 'PAID',
+      status: 'APPROVED',
     },
   });
 
