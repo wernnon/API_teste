@@ -35,11 +35,8 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-payments_db}?schema=public
       JWT_SECRET: ${JWT_SECRET:-docker-compose-local-jwt-secret}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-1d}
-      PAGSMILE_BASE_URL: ${PAGSMILE_BASE_URL:-https://gateway-test.pagsmile.com}
-      PAGSMILE_APP_ID: ${PAGSMILE_APP_ID:-}
-      PAGSMILE_SECURITY_KEY: ${PAGSMILE_SECURITY_KEY:-}
-      PAGSMILE_NOTIFY_URL: ${PAGSMILE_NOTIFY_URL:-http://localhost:3333/api/webhooks/payment}
-      PAGSMILE_SANDBOX_SIMULATION: ${PAGSMILE_SANDBOX_SIMULATION:-true}
+      JUNTOS_SE_FAZ_API_URL: ${JUNTOS_SE_FAZ_API_URL:-https://www.juntosefaz.com.br/gateway/api/v1}
+      JUNTOS_SE_FAZ_TOKEN: ${JUNTOS_SE_FAZ_TOKEN:-sandbox_token_staging}
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3333/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
