@@ -30,7 +30,7 @@ export async function webhookRoutes(
         tags: ['Webhooks'],
         summary: 'Recebe notificações assíncronas de pagamento',
         description:
-          'Processa eventos do gateway (PAID, FAILED, REFUNDED) com controle de idempotência e atualização atômica.',
+          'Processa eventos do gateway (APPROVED, DECLINED, FAILED, REFUNDED) com controle de idempotência e atualização atômica.',
         body: paymentWebhookBodySchema,
         response: {
           200: paymentWebhookResponseSchema,
