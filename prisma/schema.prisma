@@ -13,7 +13,6 @@ enum Role {
 }
 
 enum PaymentGateway {
-  PAGSMILE
   JUNTOS_SE_FAZ
 }
 
@@ -25,7 +24,8 @@ enum PaymentMethod {
 
 enum TransactionStatus {
   PENDING
-  PAID
+  APPROVED
+  DECLINED
   FAILED
   REFUNDED
 }
@@ -48,11 +48,12 @@ model Transacao {
   pedido_id              String
   usuario_id             Int
   usuario                Usuario           @relation(fields: [usuario_id], references: [id], onDelete: Restrict)
-  gateway                PaymentGateway    @default(PAGSMILE)
+  gateway                PaymentGateway    @default(JUNTOS_SE_FAZ)
   gateway_transaction_id String?           @unique
-  valor                  Int
+  valor                  Float
   metodo_pagamento       PaymentMethod
   status                 TransactionStatus @default(PENDING)
+  pix_code               String?
   dados_resposta         Json?
   criado_em              DateTime          @default(now())
   atualizado_em          DateTime          @updatedAt
