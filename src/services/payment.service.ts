@@ -1,4 +1,10 @@
-import { Prisma, Role, type Transacao } from '@prisma/client';
+import {
+  PaymentMethod,
+  Prisma,
+  Role,
+  TransactionStatus,
+  type Transacao,
+} from '@prisma/client';
 import {
   AppError,
   BadGatewayError,
@@ -6,7 +12,11 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../errors/AppError.js';
-import type { IPaymentGatewayClient } from '../integrations/payment-gateway.client.js';
+import type { IJuntosSeFazClient } from '../integrations/juntos-se-faz/juntos-se-faz.client.js';
+import type {
+  JuntosPaymentMethod,
+  JuntosPaymentStatus,
+} from '../integrations/juntos-se-faz/juntos-se-faz.types.js';
 import type { IPaymentRepository } from '../repositories/payment.repository.js';
 import type { IUserRepository } from '../repositories/user.repository.js';
 import type {
@@ -29,31 +39,67 @@ export interface PaginatedTransactions {
   };
 }
 
-function toInputJsonValue(value: Record<string, unknown>): Prisma.InputJsonValue {
+function toInputJsonValue(value: unknown): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+}
+
+function mapMethodToJuntos(method: PaymentMethod): JuntosPaymentMethod {
+  switch (method) {
+    case PaymentMethod.PIX:
+      return 'pix';
+    case PaymentMethod.CREDIT_CARD:
+      return 'card';
+    case PaymentMethod.BOLETO:
+      return 'boleto';
+  }
+}
+
+export function mapJuntosStatus(
+  status?: JuntosPaymentStatus,
+): TransactionStatus {
+  switch (status) {
+    case 'approved':
+      return TransactionStatus.APPROVED;
+    case 'declined':
+      return TransactionStatus.DECLINED;
+    case 'failed':
+      return TransactionStatus.FAILED;
+    case 'pending':
+    default:
+      return TransactionStatus.PENDING;
+  }
 }
 
 export class PaymentService {
   constructor(
     private readonly paymentRepository: IPaymentRepository,
     private readonly userRepository: IUserRepository,
-    private readonly gatewayClient: IPaymentGatewayClient,
+    private readonly gatewayClient: IJuntosSeFazClient,
   ) {}
 
-  private validateOrderAndPayer(input: CreatePaymentInput): void {
-    const { documento_tipo, documento_numero } = input.pagador;
-    if (documento_tipo === 'CPF' && documento_numero.length !== 11) {
+  private validateAmountAndPayer(input: CreatePaymentInput): void {
+    if (!Number.isFinite(input.amount) || input.amount <= 0) {
       throw new BadRequestError(
-        'CPF deve conter exatamente 11 dígitos',
-        'INVALID_PAYER_DOCUMENT',
+        'O valor do pagamento (amount) deve ser positivo e maior que zero',
+        'INVALID_AMOUNT',
       );
     }
 
-    if (documento_tipo === 'CNPJ' && documento_numero.length !== 14) {
-      throw new BadRequestError(
-        'CNPJ deve conter exatamente 14 dígitos',
-        'INVALID_PAYER_DOCUMENT',
-      );
+    if (input.pagador?.documento_numero) {
+      const { documento_tipo, documento_numero } = input.pagador;
+      if (documento_tipo === 'CPF' && documento_numero.length !== 11) {
+        throw new BadRequestError(
+          'CPF deve conter exatamente 11 dígitos',
+          'INVALID_PAYER_DOCUMENT',
+        );
+      }
+
+      if (documento_tipo === 'CNPJ' && documento_numero.length !== 14) {
+        throw new BadRequestError(
+          'CNPJ deve conter exatamente 14 dígitos',
+          'INVALID_PAYER_DOCUMENT',
+        );
+      }
     }
   }
 
@@ -61,7 +107,7 @@ export class PaymentService {
     usuarioId: number,
     input: CreatePaymentInput,
   ): Promise<Transacao> {
-    this.validateOrderAndPayer(input);
+    this.validateAmountAndPayer(input);
 
     const user = await this.userRepository.findById(usuarioId);
     if (!user || !user.ativo) {
@@ -71,52 +117,38 @@ export class PaymentService {
     const pendingTransaction = await this.paymentRepository.create({
       pedido_id: input.pedido_id,
       usuario_id: usuarioId,
-      gateway: input.gateway,
-      valor: input.valor,
+      gateway: 'JUNTOS_SE_FAZ',
+      valor: input.amount,
       metodo_pagamento: input.metodo_pagamento,
-      status: 'PENDING',
+      status: TransactionStatus.PENDING,
     });
 
-    const outTradeNo = `${input.pedido_id}-${pendingTransaction.id}`;
+    const reference = `${input.pedido_id}-${pendingTransaction.id}`;
 
     try {
       const gatewayResult = await this.gatewayClient.createPayment({
-        gateway: input.gateway,
-        outTradeNo,
-        amountCents: input.valor,
-        method: input.metodo_pagamento,
+        amount: input.amount,
+        currency: input.currency ?? 'BRL',
+        method: mapMethodToJuntos(input.metodo_pagamento),
+        reference,
+        order_id: input.pedido_id,
         description: input.descricao,
-        buyerId: String(usuarioId),
-        customer: {
-          name: input.pagador.nome,
-          email: input.pagador.email,
-          phone: input.pagador.telefone,
-          documentType: input.pagador.documento_tipo,
-          documentNumber: input.pagador.documento_numero,
-        },
+        name: input.pagador?.nome ?? user.nome,
+        email: input.pagador?.email ?? user.email,
+        status: input.desired_status,
       });
-
-      const auditData: Record<string, unknown> = {
-        gatewayResponse: gatewayResult.rawResponse,
-        ...(gatewayResult.qrCode ? { qr_code: gatewayResult.qrCode } : {}),
-        ...(gatewayResult.digitableLine
-          ? { digitable_line: gatewayResult.digitableLine }
-          : {}),
-        ...(gatewayResult.checkoutUrl
-          ? { checkout_url: gatewayResult.checkoutUrl }
-          : {}),
-      };
 
       return await this.paymentRepository.updateStatusAndGatewayData(
         pendingTransaction.id,
         {
-          gateway_transaction_id: gatewayResult.gatewayTransactionId,
-          status: gatewayResult.status,
-          dados_resposta: toInputJsonValue(auditData),
+          gateway_transaction_id: gatewayResult.id,
+          status: mapJuntosStatus(gatewayResult.status),
+          pix_code: gatewayResult.pix_code,
+          dados_resposta: toInputJsonValue(gatewayResult),
         },
       );
     } catch (error) {
-      const errorAudit: Record<string, unknown> = {
+      const errorAudit = {
         error: true,
         code: error instanceof AppError ? error.code : 'GATEWAY_ERROR',
         message:
@@ -129,7 +161,7 @@ export class PaymentService {
       await this.paymentRepository.updateStatusAndGatewayData(
         pendingTransaction.id,
         {
-          status: 'FAILED',
+          status: TransactionStatus.FAILED,
           dados_resposta: toInputJsonValue(errorAudit),
         },
       );
@@ -139,7 +171,7 @@ export class PaymentService {
       }
 
       throw new BadGatewayError(
-        'Unexpected failure communicating with payment gateway',
+        'Unexpected failure communicating with Juntos Se Faz gateway',
         'GATEWAY_UNAVAILABLE',
       );
     }
@@ -148,6 +180,7 @@ export class PaymentService {
   async getPaymentById(
     id: number,
     requester: PaymentRequester,
+    refresh = true,
   ): Promise<Transacao> {
     const transaction = await this.paymentRepository.findById(id);
     if (!transaction) {
@@ -165,17 +198,20 @@ export class PaymentService {
     }
 
     if (
-      transaction.status === 'PENDING' &&
+      refresh &&
+      transaction.status === TransactionStatus.PENDING &&
       transaction.gateway_transaction_id
     ) {
       try {
-        const outTradeNo = `${transaction.pedido_id}-${transaction.id}`;
-        const syncResult = await this.gatewayClient.queryPayment(
+        const syncResult = await this.gatewayClient.getPaymentById(
           transaction.gateway_transaction_id,
-          outTradeNo,
         );
+        const mappedStatus = mapJuntosStatus(syncResult.status);
 
-        if (syncResult.status !== transaction.status) {
+        if (
+          mappedStatus !== transaction.status ||
+          (syncResult.pix_code && syncResult.pix_code !== transaction.pix_code)
+        ) {
           const previousAudit =
             typeof transaction.dados_resposta === 'object' &&
             transaction.dados_resposta !== null &&
@@ -186,10 +222,11 @@ export class PaymentService {
           return await this.paymentRepository.updateStatusAndGatewayData(
             transaction.id,
             {
-              status: syncResult.status,
+              status: mappedStatus,
+              ...(syncResult.pix_code ? { pix_code: syncResult.pix_code } : {}),
               dados_resposta: toInputJsonValue({
                 ...previousAudit,
-                lastSync: syncResult.rawResponse,
+                lastSync: syncResult,
               }),
             },
           );
