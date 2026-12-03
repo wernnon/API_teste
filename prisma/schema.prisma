@@ -1,0 +1,64 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  USER
+}
+
+enum PaymentGateway {
+  PAGSMILE
+  JUNTOS_SE_FAZ
+}
+
+enum PaymentMethod {
+  PIX
+  CREDIT_CARD
+  BOLETO
+}
+
+enum TransactionStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+model Usuario {
+  id         Int         @id @default(autoincrement())
+  nome       String
+  email      String      @unique
+  senha_hash String
+  role       Role        @default(USER)
+  ativo      Boolean     @default(true)
+  criado_em  DateTime    @default(now())
+  transacoes Transacao[]
+
+  @@map("usuarios")
+}
+
+model Transacao {
+  id                     Int               @id @default(autoincrement())
+  pedido_id              String
+  usuario_id             Int
+  usuario                Usuario           @relation(fields: [usuario_id], references: [id], onDelete: Restrict)
+  gateway                PaymentGateway    @default(PAGSMILE)
+  gateway_transaction_id String?           @unique
+  valor                  Int
+  metodo_pagamento       PaymentMethod
+  status                 TransactionStatus @default(PENDING)
+  dados_resposta         Json?
+  criado_em              DateTime          @default(now())
+  atualizado_em          DateTime          @updatedAt
+
+  @@index([usuario_id])
+  @@index([status])
+  @@index([pedido_id])
+  @@map("transacoes")
+}
