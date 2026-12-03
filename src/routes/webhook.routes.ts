@@ -37,6 +37,7 @@ export async function webhookRoutes(
           400: errorResponseSchema,
           401: errorResponseSchema,
           404: errorResponseSchema,
+          500: errorResponseSchema,
         },
       },
     },

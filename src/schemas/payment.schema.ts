@@ -24,23 +24,40 @@ export const payerSchema = z.object({
     .regex(/^\d{11}$|^\d{14}$/, 'Documento deve conter 11 (CPF) ou 14 (CNPJ) dígitos'),
 });
 
-export const createPaymentBodySchema = z.object({
-  pedido_id: z.string().trim().min(1, 'pedido_id é obrigatório').max(64),
-  valor: z
-    .number()
-    .int('Valor deve ser um número inteiro em centavos')
-    .positive('Valor deve ser estritamente positivo'),
-  metodo_pagamento: paymentMethodSchema,
-  gateway: paymentGatewaySchema.optional().default(PaymentGateway.PAGSMILE),
-  descricao: z
-    .string()
-    .trim()
-    .min(2)
-    .max(128)
-    .optional()
-    .default('Pagamento de pedido'),
-  pagador: payerSchema,
-});
+export const createPaymentBodySchema = z
+  .object({
+    pedido_id: z.string().trim().min(1, 'pedido_id é obrigatório').max(64),
+    valor: z
+      .number()
+      .int('Valor deve ser um número inteiro em centavos')
+      .positive('Valor deve ser estritamente positivo'),
+    metodo_pagamento: paymentMethodSchema,
+    gateway: paymentGatewaySchema.optional().default(PaymentGateway.PAGSMILE),
+    descricao: z
+      .string()
+      .trim()
+      .min(2)
+      .max(128)
+      .optional()
+      .default('Pagamento de pedido'),
+    pagador: payerSchema,
+  })
+  .meta({
+    example: {
+      pedido_id: 'ORD-2026-0001',
+      valor: 15000,
+      metodo_pagamento: 'PIX',
+      gateway: 'PAGSMILE',
+      descricao: 'Assinatura Plano Pro',
+      pagador: {
+        nome: 'João Silva',
+        email: 'joao.silva@exemplo.com',
+        telefone: '5511987654321',
+        documento_tipo: 'CPF',
+        documento_numero: '11032341882',
+      },
+    },
+  });
 
 export const paymentIdParamSchema = z.object({
   id: z.coerce.number().int().positive('ID da transação inválido'),

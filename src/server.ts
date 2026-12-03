@@ -3,8 +3,13 @@ import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
+import swagger from '@fastify/swagger';
+import swaggerUi from '@fastify/swagger-ui';
+import scalarReference from '@scalar/fastify-api-reference';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
+  jsonSchemaTransform,
+  jsonSchemaTransformObject,
   serializerCompiler,
   validatorCompiler,
   type ZodTypeProvider,
@@ -13,6 +18,7 @@ import { z } from 'zod';
 import { paymentRoutes } from './routes/payment.routes.js';
 import { userRoutes } from './routes/user.routes.js';
 import { webhookRoutes } from './routes/webhook.routes.js';
+import { errorResponseSchema } from './schemas/user.schema.js';
 import type { PaymentService } from './services/payment.service.js';
 import type { UserService } from './services/user.service.js';
 import type { WebhookService } from './services/webhook.service.js';
@@ -63,6 +69,44 @@ export async function buildApp(
     },
   });
 
+  await app.register(swagger, {
+    openapi: {
+      openapi: '3.0.3',
+      info: {
+        title: 'API de Pagamentos',
+        description:
+          'API RESTful em camadas com Fastify, TypeScript, Zod, Prisma ORM, JWT, Pagsmile Sandbox e Webhooks idempotentes.',
+        version: '1.0.0',
+      },
+      tags: [
+        { name: 'Health', description: 'Monitoramento e saúde da aplicação' },
+        { name: 'Auth', description: 'Registro e autenticação JWT' },
+        { name: 'Users', description: 'Gerenciamento de usuários' },
+        { name: 'Payments', description: 'Ciclo de vida de pagamentos' },
+        { name: 'Webhooks', description: 'Notificações assíncronas do gateway' },
+      ],
+      components: {
+        securitySchemes: {
+          bearerAuth: {
+            type: 'http',
+            scheme: 'bearer',
+            bearerFormat: 'JWT',
+          },
+        },
+      },
+    },
+    transform: jsonSchemaTransform,
+    transformObject: jsonSchemaTransformObject,
+  });
+
+  await app.register(swaggerUi, {
+    routePrefix: '/docs',
+  });
+
+  await app.register(scalarReference, {
+    routePrefix: '/reference',
+  });
+
   app.setErrorHandler(errorHandler);
   app.setNotFoundHandler(notFoundHandler);
 
@@ -76,6 +120,8 @@ export async function buildApp(
         querystring: healthQuerySchema,
         response: {
           200: healthResponseSchema,
+          400: errorResponseSchema,
+          500: errorResponseSchema,
         },
       },
     },
