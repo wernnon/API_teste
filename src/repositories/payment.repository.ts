@@ -10,16 +10,18 @@ import type {
 export interface CreateTransactionData {
   pedido_id: string;
   usuario_id: number;
-  gateway: PaymentGateway;
+  gateway?: PaymentGateway;
   valor: number;
   metodo_pagamento: PaymentMethod;
   status: TransactionStatus;
+  pix_code?: string;
   dados_resposta?: Prisma.InputJsonValue;
 }
 
 export interface UpdateTransactionGatewayData {
   status?: TransactionStatus;
   gateway_transaction_id?: string;
+  pix_code?: string;
   dados_resposta?: Prisma.InputJsonValue;
 }
 
@@ -72,6 +74,7 @@ export class PaymentRepository implements IPaymentRepository {
         valor: data.valor,
         metodo_pagamento: data.metodo_pagamento,
         status: data.status,
+        pix_code: data.pix_code,
         dados_resposta: data.dados_resposta,
       },
     });
@@ -88,6 +91,7 @@ export class PaymentRepository implements IPaymentRepository {
         ...(data.gateway_transaction_id !== undefined
           ? { gateway_transaction_id: data.gateway_transaction_id }
           : {}),
+        ...(data.pix_code !== undefined ? { pix_code: data.pix_code } : {}),
         ...(data.dados_resposta !== undefined
           ? { dados_resposta: data.dados_resposta }
           : {}),
