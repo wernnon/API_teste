@@ -34,8 +34,9 @@ function isTerminalOrConflictingTransition(
   }
 
   if (
-    currentStatus === TransactionStatus.PAID &&
-    targetStatus === TransactionStatus.FAILED
+    currentStatus === TransactionStatus.APPROVED &&
+    (targetStatus === TransactionStatus.DECLINED ||
+      targetStatus === TransactionStatus.FAILED)
   ) {
     return true;
   }
