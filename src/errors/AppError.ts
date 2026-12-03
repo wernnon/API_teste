@@ -89,6 +89,16 @@ export class BadGatewayError extends AppError {
   }
 }
 
+export class ServiceUnavailableError extends AppError {
+  constructor(
+    message = 'Service unavailable',
+    code = 'SERVICE_UNAVAILABLE',
+    details?: unknown,
+  ) {
+    super(code, message, 503, details);
+  }
+}
+
 export class InternalServerError extends AppError {
   constructor(
     message = 'Internal server error',
