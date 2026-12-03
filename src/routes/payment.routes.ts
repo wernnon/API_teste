@@ -1,12 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { PaymentController } from '../controllers/payment.controller.js';
-import { PagsmileGatewayClient } from '../integrations/payment-gateway.client.js';
+import { JuntosSeFazClient } from '../integrations/juntos-se-faz/juntos-se-faz.client.js';
 import { prisma } from '../prisma.js';
 import { PaymentRepository } from '../repositories/payment.repository.js';
 import { UserRepository } from '../repositories/user.repository.js';
 import {
   createPaymentBodySchema,
+  getPaymentQuerySchema,
   listPaymentsQuerySchema,
   listPaymentsResponseSchema,
   paymentIdParamSchema,
@@ -29,7 +30,7 @@ export async function paymentRoutes(
     new PaymentService(
       new PaymentRepository(prisma),
       new UserRepository(prisma),
-      new PagsmileGatewayClient(),
+      new JuntosSeFazClient(),
     );
   const controller = new PaymentController(paymentService);
   const typedApp = app.withTypeProvider<ZodTypeProvider>();
@@ -40,9 +41,9 @@ export async function paymentRoutes(
       preHandler: [authenticate],
       schema: {
         tags: ['Payments'],
-        summary: 'Cria uma nova transação de pagamento',
+        summary: 'Cria uma nova transação de pagamento (Juntos Se Faz Staging)',
         description:
-          'Persiste a transação localmente como PENDING, envia ao gateway Sandbox (Pagsmile) e atualiza os dados de retorno.',
+          'Persiste a transação localmente como PENDING, envia ao ambiente Staging do gateway Juntos Se Faz (suportando status simulados pending, approved, declined, failed) e armazena gateway_transaction_id e pix_code.',
         security: [{ bearerAuth: [] }],
         body: createPaymentBodySchema,
         response: {
@@ -53,6 +54,7 @@ export async function paymentRoutes(
           422: errorResponseSchema,
           500: errorResponseSchema,
           502: errorResponseSchema,
+          503: errorResponseSchema,
         },
       },
     },
@@ -65,11 +67,12 @@ export async function paymentRoutes(
       preHandler: [authenticate],
       schema: {
         tags: ['Payments'],
-        summary: 'Consulta transação por ID',
+        summary: 'Consulta transação por ID (Juntos Se Faz Staging)',
         description:
-          'Retorna os detalhes da transação local e sincroniza o status sob demanda com o gateway caso esteja PENDING.',
+          'Retorna os detalhes da transação local (incluindo pix_code e gateway_transaction_id) e, quando refresh=true e status PENDING, sincroniza com o ambiente Staging do Juntos Se Faz.',
         security: [{ bearerAuth: [] }],
         params: paymentIdParamSchema,
+        querystring: getPaymentQuerySchema,
         response: {
           200: paymentResponseSchema,
           400: errorResponseSchema,
@@ -91,7 +94,7 @@ export async function paymentRoutes(
         tags: ['Payments'],
         summary: 'Lista histórico de pagamentos',
         description:
-          'Retorna transações paginadas com suporte a filtro por status e pedido_id.',
+          'Retorna transações paginadas com suporte a filtro por status (PENDING, APPROVED, DECLINED, FAILED, REFUNDED) e pedido_id.',
         security: [{ bearerAuth: [] }],
         querystring: listPaymentsQuerySchema,
         response: {
