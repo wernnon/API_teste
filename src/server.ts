@@ -12,8 +12,10 @@ import {
 import { z } from 'zod';
 import { paymentRoutes } from './routes/payment.routes.js';
 import { userRoutes } from './routes/user.routes.js';
+import { webhookRoutes } from './routes/webhook.routes.js';
 import type { PaymentService } from './services/payment.service.js';
 import type { UserService } from './services/user.service.js';
+import type { WebhookService } from './services/webhook.service.js';
 import { errorHandler, notFoundHandler } from './utils/error-handler.js';
 
 const healthQuerySchema = z.object({
@@ -32,6 +34,7 @@ export interface BuildAppOptions {
   jwtSecret?: string;
   userService?: UserService;
   paymentService?: PaymentService;
+  webhookService?: WebhookService;
 }
 
 export async function buildApp(
@@ -90,6 +93,7 @@ export async function buildApp(
 
   await app.register(userRoutes, { userService: options.userService });
   await app.register(paymentRoutes, { paymentService: options.paymentService });
+  await app.register(webhookRoutes, { webhookService: options.webhookService });
 
   return app;
 }

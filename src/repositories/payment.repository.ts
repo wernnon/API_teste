@@ -23,6 +23,11 @@ export interface UpdateTransactionGatewayData {
   dados_resposta?: Prisma.InputJsonValue;
 }
 
+export interface AtomicStatusUpdateResult {
+  updated: boolean;
+  transaction: Transacao;
+}
+
 export interface FindAllTransactionsParams {
   page: number;
   limit: number;
@@ -42,6 +47,12 @@ export interface IPaymentRepository {
     id: number,
     data: UpdateTransactionGatewayData,
   ): Promise<Transacao>;
+  updateStatusIfCurrent(
+    id: number,
+    expectedStatus: TransactionStatus,
+    newStatus: TransactionStatus,
+    dadosResposta: Prisma.InputJsonValue,
+  ): Promise<AtomicStatusUpdateResult>;
   findById(id: number): Promise<Transacao | null>;
   findByGatewayId(gatewayTransactionId: string): Promise<Transacao | null>;
   findAll(
@@ -81,6 +92,35 @@ export class PaymentRepository implements IPaymentRepository {
           ? { dados_resposta: data.dados_resposta }
           : {}),
       },
+    });
+  }
+
+  async updateStatusIfCurrent(
+    id: number,
+    expectedStatus: TransactionStatus,
+    newStatus: TransactionStatus,
+    dadosResposta: Prisma.InputJsonValue,
+  ): Promise<AtomicStatusUpdateResult> {
+    return this.db.$transaction(async (tx) => {
+      const result = await tx.transacao.updateMany({
+        where: {
+          id,
+          status: expectedStatus,
+        },
+        data: {
+          status: newStatus,
+          dados_resposta: dadosResposta,
+        },
+      });
+
+      const current = await tx.transacao.findUniqueOrThrow({
+        where: { id },
+      });
+
+      return {
+        updated: result.count > 0,
+        transaction: current,
+      };
     });
   }
 
