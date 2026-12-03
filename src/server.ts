@@ -10,7 +10,9 @@ import {
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { paymentRoutes } from './routes/payment.routes.js';
 import { userRoutes } from './routes/user.routes.js';
+import type { PaymentService } from './services/payment.service.js';
 import type { UserService } from './services/user.service.js';
 import { errorHandler, notFoundHandler } from './utils/error-handler.js';
 
@@ -29,6 +31,7 @@ const healthResponseSchema = z.object({
 export interface BuildAppOptions {
   jwtSecret?: string;
   userService?: UserService;
+  paymentService?: PaymentService;
 }
 
 export async function buildApp(
@@ -86,6 +89,7 @@ export async function buildApp(
   );
 
   await app.register(userRoutes, { userService: options.userService });
+  await app.register(paymentRoutes, { paymentService: options.paymentService });
 
   return app;
 }
