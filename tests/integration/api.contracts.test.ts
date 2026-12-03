@@ -1,7 +1,7 @@
 import type { Prisma, Role, Transacao, TransactionStatus, Usuario } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { IPaymentGatewayClient } from '../../src/integrations/payment-gateway.client.js';
+import type { IJuntosSeFazClient } from '../../src/integrations/juntos-se-faz/juntos-se-faz.client.js';
 import type {
   AtomicStatusUpdateResult,
   CreateTransactionData,
@@ -20,6 +20,10 @@ import { buildApp } from '../../src/server.js';
 import { PaymentService } from '../../src/services/payment.service.js';
 import { UserService } from '../../src/services/user.service.js';
 import { WebhookService } from '../../src/services/webhook.service.js';
+import {
+  createMockJuntosClient,
+  juntosPendingPixFixture,
+} from '../mocks/gateway.mock.js';
 
 class InMemoryUserRepository implements IUserRepository {
   private users: Usuario[] = [];
@@ -74,11 +78,12 @@ class InMemoryPaymentRepository implements IPaymentRepository {
       id: this.seq++,
       pedido_id: data.pedido_id,
       usuario_id: data.usuario_id,
-      gateway: data.gateway,
+      gateway: data.gateway ?? 'JUNTOS_SE_FAZ',
       gateway_transaction_id: null,
       valor: data.valor,
       metodo_pagamento: data.metodo_pagamento,
       status: data.status,
+      pix_code: data.pix_code ?? null,
       dados_resposta: (data.dados_resposta as Prisma.JsonValue) ?? null,
       criado_em: now,
       atualizado_em: now,
@@ -96,6 +101,9 @@ class InMemoryPaymentRepository implements IPaymentRepository {
     if (data.status !== undefined) tx.status = data.status;
     if (data.gateway_transaction_id !== undefined) {
       tx.gateway_transaction_id = data.gateway_transaction_id;
+    }
+    if (data.pix_code !== undefined) {
+      tx.pix_code = data.pix_code;
     }
     if (data.dados_resposta !== undefined) {
       tx.dados_resposta = data.dados_resposta as Prisma.JsonValue;
@@ -163,25 +171,15 @@ describe('API HTTP Contracts Integration', () => {
   let app: FastifyInstance;
   let userRepo: InMemoryUserRepository;
   let paymentRepo: InMemoryPaymentRepository;
-  let gatewayClient: IPaymentGatewayClient;
+  let gatewayClient: IJuntosSeFazClient;
 
   beforeEach(async () => {
-    process.env.NODE_ENV = 'test';
     userRepo = new InMemoryUserRepository();
     paymentRepo = new InMemoryPaymentRepository();
-    gatewayClient = {
-      createPayment: vi.fn().mockResolvedValue({
-        gatewayTransactionId: 'PS_INT_100',
-        status: 'PENDING',
-        qrCode: '000201PIX_INTEGRATION',
-        rawResponse: { code: '10000', trade_no: 'PS_INT_100' },
-      }),
-      queryPayment: vi.fn().mockResolvedValue({
-        gatewayTransactionId: 'PS_INT_100',
-        status: 'PENDING',
-        rawResponse: { code: '10000', trade_status: 'INITIAL' },
-      }),
-    };
+    gatewayClient = createMockJuntosClient();
+    vi.mocked(gatewayClient.getPaymentById).mockResolvedValue(
+      juntosPendingPixFixture,
+    );
 
     const userService = new UserService(userRepo);
     const paymentService = new PaymentService(
@@ -301,7 +299,7 @@ describe('API HTTP Contracts Integration', () => {
     expect(forbiddenAdminCreate.statusCode).toBe(403);
   });
 
-  it('should handle full payment lifecycle and idempotent webhook processing', async () => {
+  it('should handle full Juntos Se Faz payment lifecycle and idempotent webhook processing', async () => {
     await app.inject({
       method: 'POST',
       url: '/api/auth/register',
@@ -327,15 +325,8 @@ describe('API HTTP Contracts Integration', () => {
       headers: { authorization: `Bearer ${token}` },
       payload: {
         pedido_id: 'ORD-0',
-        valor: -100,
+        amount: -10.5,
         metodo_pagamento: 'PIX',
-        pagador: {
-          nome: 'Pagador API',
-          email: 'pagador@example.com',
-          telefone: '5511987654321',
-          documento_tipo: 'CPF',
-          documento_numero: '11032341882',
-        },
       },
     });
     expect(badAmount.statusCode).toBe(400);
@@ -346,25 +337,22 @@ describe('API HTTP Contracts Integration', () => {
       headers: { authorization: `Bearer ${token}` },
       payload: {
         pedido_id: 'ORD-200',
-        valor: 25000,
+        amount: 39.9,
         metodo_pagamento: 'PIX',
-        pagador: {
-          nome: 'Pagador API',
-          email: 'pagador@example.com',
-          telefone: '5511987654321',
-          documento_tipo: 'CPF',
-          documento_numero: '11032341882',
-        },
       },
     });
     expect(createPayment.statusCode).toBe(201);
     const createdTx = createPayment.json<{
       id: number;
+      gateway: string;
       status: string;
       gateway_transaction_id: string;
+      pix_code: string;
     }>();
+    expect(createdTx.gateway).toBe('JUNTOS_SE_FAZ');
     expect(createdTx.status).toBe('PENDING');
-    expect(createdTx.gateway_transaction_id).toBe('PS_INT_100');
+    expect(createdTx.gateway_transaction_id).toBe(juntosPendingPixFixture.id);
+    expect(createdTx.pix_code).toBe(juntosPendingPixFixture.pix_code);
 
     const getPayment = await app.inject({
       method: 'GET',
@@ -383,7 +371,7 @@ describe('API HTTP Contracts Integration', () => {
     const badWebhook = await app.inject({
       method: 'POST',
       url: '/api/webhooks/payment',
-      payload: { status: 'PAID' },
+      payload: { status: 'APPROVED' },
     });
     expect(badWebhook.statusCode).toBe(400);
 
@@ -391,8 +379,8 @@ describe('API HTTP Contracts Integration', () => {
       method: 'POST',
       url: '/api/webhooks/payment',
       payload: {
-        gateway_transaction_id: 'PS_INT_100',
-        status: 'PAID',
+        gateway_transaction_id: juntosPendingPixFixture.id,
+        status: 'APPROVED',
         event_id: 'evt-int-1',
       },
     });
@@ -400,15 +388,15 @@ describe('API HTTP Contracts Integration', () => {
     expect(webhookFirst.json()).toMatchObject({
       received: true,
       idempotent: false,
-      status: 'PAID',
+      status: 'APPROVED',
     });
 
     const webhookDuplicate = await app.inject({
       method: 'POST',
       url: '/api/webhooks/payment',
       payload: {
-        gateway_transaction_id: 'PS_INT_100',
-        status: 'PAID',
+        gateway_transaction_id: juntosPendingPixFixture.id,
+        status: 'APPROVED',
         event_id: 'evt-int-1',
       },
     });
@@ -416,7 +404,7 @@ describe('API HTTP Contracts Integration', () => {
     expect(webhookDuplicate.json()).toMatchObject({
       received: true,
       idempotent: true,
-      status: 'PAID',
+      status: 'APPROVED',
     });
   });
 
